@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Telecom Churn Prediction</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <div class="container">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+        <h1 style="margin:0;">Telecom Churn Prediction</h1>
+        <div>
+          <a class="button" href="/eda">EDA</a>
+          <a class="button" href="/report" style="margin-left:8px;">Report</a>
+        </div>
+      </div>
+      <p>Fill in the features and submit to predict churn.</p>
+
+      <form method="POST" action="/" class="grid-form">
+        {% for feature in feature_names %}
+        <div class="form-field">
+          <label for="{{ feature }}">{{ feature }}</label>
+          {% if feature in ["International plan", "Voice mail plan"] %}
+          <select name="{{ feature }}" id="{{ feature }}">
+            <option value="No">No</option>
+            <option value="Yes">Yes</option>
+          </select>
+          {% elif feature in ["State"] %}
+          <input type="text" name="{{ feature }}" id="{{ feature }}" placeholder="e.g. KS" />
+          {% else %}
+          <input type="number" step="any" name="{{ feature }}" id="{{ feature }}" />
+          {% endif %}
+        </div>
+        {% endfor %}
+
+        <div class="actions">
+          <button type="submit">Predict</button>
+        </div>
+      </form>
+
+      {% if result %}
+      <div class="result">
+        <div><strong>Prediction:</strong> {{ result.prediction }}</div>
+        {% if result.probability is not none %}
+        <div><strong>Probability of churn:</strong> {{ '%.2f'|format(result.probability * 100) }}%</div>
+        {% endif %}
+      </div>
+      {% endif %}
+    </div>
+  </body>
+  </html>
+
+

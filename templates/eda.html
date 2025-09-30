@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>EDA - Telecom Churn</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+    <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+  </head>
+  <body>
+    <div class="container">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+        <h1>Exploratory Data Analysis</h1>
+        <a class="button" href="/">Home</a>
+      </div>
+
+      <h2>Churn Distribution</h2>
+      <div id="eda_churn_dist" style="height:380px;margin-bottom:16px;"></div>
+
+      <h2>Categorical Features vs Churn</h2>
+      <div id="eda_intl_vs_churn" style="height:360px;margin-bottom:16px;"></div>
+      <div id="eda_vm_vs_churn" style="height:360px;margin-bottom:16px;"></div>
+
+      <h2>Histograms (sampled)</h2>
+      <div id="eda_histograms" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px;margin-bottom:16px;"></div>
+
+      <h2>Distributions by Churn</h2>
+      <div id="eda_kde_daymin" style="height:360px;margin-bottom:16px;"></div>
+      <div id="eda_kde_cust_calls" style="height:360px;margin-bottom:16px;"></div>
+      <div id="eda_kde_intl_calls" style="height:360px;margin-bottom:16px;"></div>
+      <div id="eda_kde_vmail" style="height:360px;margin-bottom:16px;"></div>
+
+    </div>
+
+    <script>
+      const eda = JSON.parse({{ eda | tojson | safe }});
+
+      // Churn distribution
+      Plotly.newPlot('eda_churn_dist', [{
+        type: 'bar', x: eda.churn_distribution.labels, y: eda.churn_distribution.values,
+        marker: {color: ['#63e6be','#ff6b6b']}
+      }], {title: 'Distribution of Customer Churn', paper_bgcolor:'rgba(0,0,0,0)', plot_bgcolor:'rgba(0,0,0,0)', font:{color:'#eaf0ff'}}, {responsive:true});
+
+      // Categorical vs churn stacked bars
+      function stackedBar(target, payload, title) {
+        Plotly.newPlot(target, [
+          {type:'bar', x: payload.labels, y: payload.false, name:'False', marker:{color:'#38bdf8'}},
+          {type:'bar', x: payload.labels, y: payload.true, name:'True', marker:{color:'#f97316'}}
+        ], {barmode:'stack', title, paper_bgcolor:'rgba(0,0,0,0)', plot_bgcolor:'rgba(0,0,0,0)', font:{color:'#eaf0ff'}}, {responsive:true});
+      }
+      stackedBar('eda_intl_vs_churn', eda.intl_vs_churn, 'International plan vs. Churn');
+      stackedBar('eda_vm_vs_churn', eda.vm_vs_churn, 'Voice mail plan vs. Churn');
+
+      // Histograms grid
+      const grid = document.getElementById('eda_histograms');
+      Object.keys(eda.histograms).forEach(col => {
+        const div = document.createElement('div');
+        div.style.height = '240px';
+        grid.appendChild(div);
+        Plotly.newPlot(div, [{type:'histogram', x: eda.histograms[col], marker:{color:'#22c55e'}}], {title: col, paper_bgcolor:'rgba(0,0,0,0)', plot_bgcolor:'rgba(0,0,0,0)', font:{color:'#eaf0ff'}}, {responsive:true});
+      });
+
+      // KDE-style overlays via histogram normalization
+      function kdePlot(target, payload, title, xlab) {
+        Plotly.newPlot(target, [
+          {type:'histogram', x: payload.false, name:'Churn=False', histnorm:'probability density', opacity:0.6, marker:{color:'#10b981'}},
+          {type:'histogram', x: payload.true, name:'Churn=True', histnorm:'probability density', opacity:0.6, marker:{color:'#ef4444'}}
+        ], {barmode:'overlay', title, xaxis:{title:xlab}, paper_bgcolor:'rgba(0,0,0,0)', plot_bgcolor:'rgba(0,0,0,0)', font:{color:'#eaf0ff'}}, {responsive:true});
+      }
+      kdePlot('eda_kde_daymin', eda.kde['Total day minutes'], 'Distribution of Total day minutes by Churn', 'Total day minutes');
+      kdePlot('eda_kde_cust_calls', eda.kde['Customer service calls'], 'Distribution of Customer service calls by Churn', 'Customer service calls');
+      kdePlot('eda_kde_intl_calls', eda.kde['Total intl calls'], 'Distribution of Total intl calls by Churn', 'Total intl calls');
+      kdePlot('eda_kde_vmail', eda.kde['Number vmail messages'], 'Distribution of Number vmail messages by Churn', 'Number vmail messages');
+    </script>
+  </body>
+  </html>
+
+

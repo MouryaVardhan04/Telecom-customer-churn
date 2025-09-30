@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Model Report</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+    <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+  </head>
+  <body>
+    <div class="container">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+        <h1>Model Evaluation & Correlation Report</h1>
+        <div>
+          <a class="button" href="/">Home</a>
+          <a class="button" href="/eda" style="margin-left:8px;">EDA</a>
+        </div>
+      </div>
+
+      <div class="grid-readonly" style="margin-bottom:16px;">
+        {% if metrics %}
+        <div class="kv"><span class="k">Accuracy</span><span class="v">{{ '%.4f'|format(metrics.accuracy) }}</span></div>
+        <div class="kv"><span class="k">ROC-AUC</span><span class="v">{{ '%.4f'|format(metrics.roc_auc) }}</span></div>
+        <div class="kv"><span class="k">Confusion Matrix</span><span class="v">TN={{ metrics.confusion_matrix[0][0] }}, FP={{ metrics.confusion_matrix[0][1] }}, FN={{ metrics.confusion_matrix[1][0] }}, TP={{ metrics.confusion_matrix[1][1] }}</span></div>
+        {% else %}
+        <div class="kv"><span class="k">Metrics</span><span class="v">Not available. Run training.</span></div>
+        {% endif %}
+      </div>
+
+      <h2>Correlation Matrix</h2>
+      <div id="report_corr" style="height:720px;margin-bottom:16px;"></div>
+
+      <h2>Top 10 States by Churn</h2>
+      <div id="report_top_states" style="height:420px;margin-bottom:16px;"></div>
+
+      <h2>Top Correlated Feature Pairs</h2>
+      <div class="result">
+        <ol>
+          {% for p in top_pairs %}
+          <li><strong>{{ p.a }}</strong> vs <strong>{{ p.b }}</strong>: {{ '%.3f'|format(p.corr) }}</li>
+          {% endfor %}
+        </ol>
+      </div>
+
+      <h2>Insights</h2>
+      <div class="result">
+        <ul>
+          {% for i in insights %}
+          <li>{{ i }}</li>
+          {% endfor %}
+        </ul>
+      </div>
+
+      <h2>Recommended Improvements (Reduce Churn)</h2>
+      <div class="result">
+        <ul>
+          {% for i in improvements %}
+          <li>{{ i }}</li>
+          {% endfor %}
+        </ul>
+      </div>
+    </div>
+
+    <script>
+      const corr = JSON.parse({{ corr | tojson | safe }});
+      const topStates = JSON.parse({{ top_states | tojson | safe }});
+      Plotly.newPlot('report_corr', [{
+        z: corr.z,
+        x: corr.x,
+        y: corr.y,
+        type: 'heatmap',
+        colorscale: [
+          [0.0, '#003f5c'], [0.2, '#2f4b7c'], [0.4, '#665191'], [0.6, '#a05195'], [0.8, '#d45087'], [1.0, '#f95d6a']
+        ],
+        showscale: true,
+        hoverongaps: false,
+        text: corr.z.map(row => row.map(v => v.toFixed(2))),
+        texttemplate: '%{text}',
+        hovertemplate: '<b>%{x}</b> vs <b>%{y}</b>: %{z:.2f}<extra></extra>'
+      }], {
+        title: 'Correlation Matrix',
+        paper_bgcolor: 'rgba(0,0,0,0)',
+        plot_bgcolor: 'rgba(0,0,0,0)',
+        font: { color: '#eaf0ff' }
+      }, {responsive: true});
+
+      Plotly.newPlot('report_top_states', [{
+        type: 'bar', x: topStates.labels, y: topStates.values,
+        marker: { color: topStates.values.map(v => `hsl(${Math.max(0, 120 - v)}, 70%, 50%)`) }
+      }], {title: 'Top 10 States by Churn Rate (%)', paper_bgcolor:'rgba(0,0,0,0)', plot_bgcolor:'rgba(0,0,0,0)', font:{color:'#eaf0ff'}}, {responsive:true});
+    </script>
+  </body>
+  </html>
+
+
