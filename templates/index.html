@@ -23,13 +23,13 @@
           <label for="{{ feature }}">{{ feature }}</label>
           {% if feature in ["International plan", "Voice mail plan"] %}
           <select name="{{ feature }}" id="{{ feature }}">
-            <option value="No">No</option>
-            <option value="Yes">Yes</option>
+            <option value="No" {% if inputs and inputs.get(feature) == 'No' %}selected{% endif %}>No</option>
+            <option value="Yes" {% if inputs and inputs.get(feature) == 'Yes' %}selected{% endif %}>Yes</option>
           </select>
           {% elif feature in ["State"] %}
-          <input type="text" name="{{ feature }}" id="{{ feature }}" placeholder="e.g. KS" />
+          <input type="text" name="{{ feature }}" id="{{ feature }}" placeholder="e.g. KS" value="{% if inputs %}{{ inputs.get(feature, '') }}{% endif %}" />
           {% else %}
-          <input type="number" step="any" name="{{ feature }}" id="{{ feature }}" />
+          <input type="number" step="any" name="{{ feature }}" id="{{ feature }}" value="{% if inputs %}{{ inputs.get(feature, '') }}{% endif %}" />
           {% endif %}
         </div>
         {% endfor %}
@@ -46,6 +46,29 @@
         <div><strong>Probability of churn:</strong> {{ '%.2f'|format(result.probability * 100) }}%</div>
         {% endif %}
       </div>
+      {% if analysis %}
+      <div class="result" style="margin-top:12px;">
+        <div style="margin-bottom:8px;"><strong>Customer Analysis Summary</strong><br/>{{ analysis.summary }}</div>
+        {% if analysis.insights %}
+        <div style="margin-bottom:8px;"><strong>Top 5 Feature-Driven Insights</strong>
+          <ul>
+            {% for it in analysis.insights %}
+            <li>{{ it }}</li>
+            {% endfor %}
+          </ul>
+        </div>
+        {% endif %}
+        {% if analysis.recommendations %}
+        <div><strong>Top 5 Recommendations (Anti-Churn or Loyalty Growth)</strong>
+          <ul>
+            {% for rec in analysis.recommendations %}
+            <li>{{ rec }}</li>
+            {% endfor %}
+          </ul>
+        </div>
+        {% endif %}
+      </div>
+      {% endif %}
       {% endif %}
     </div>
   </body>

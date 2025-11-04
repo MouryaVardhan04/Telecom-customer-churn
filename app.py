@@ -6,7 +6,7 @@ from typing import Any, Dict, List
 from flask import Flask, jsonify, render_template, request, url_for
 import numpy as np
 import pandas as pd
-
+ # conda activate telecom_env
 
 APP_ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
 MODEL_PATH = os.path.join(APP_ROOT_DIR, "Model", "telecom_churn_rf_model.pkl")
@@ -57,6 +57,201 @@ else:
     scaler = None
     trained_feature_names = None
     label_encoders_bundle = {}
+
+# --------- Correlation cache for analysis ---------
+_CHURN_CORR_CACHE: Dict[str, float] = {}
+
+def _compute_churn_correlations() -> Dict[str, float]:
+    """Compute Pearson correlations of features with churn (encoded to 0/1). Cached in-memory."""
+    global _CHURN_CORR_CACHE
+    if _CHURN_CORR_CACHE:
+        return _CHURN_CORR_CACHE
+    try:
+        df = pd.read_csv(DATA_PATH)
+        df_enc = df.copy()
+        df_enc["Churn"] = (
+            df_enc["Churn"].astype(str).str.lower().isin(["true", "yes", "1"]).astype(int)
+        )
+        for col in df_enc.select_dtypes(include=["object"]).columns:
+            if col != "Churn":
+                df_enc[col] = df_enc[col].astype("category").cat.codes
+        corr = df_enc.corr(numeric_only=True)
+        churn_corr = corr["Churn"].drop("Churn", errors="ignore")
+        _CHURN_CORR_CACHE = {str(k): float(v) for k, v in churn_corr.items()}
+    except Exception:
+        _CHURN_CORR_CACHE = {}
+    return _CHURN_CORR_CACHE
+
+def _feature_stats() -> Dict[str, Dict[str, float]]:
+    """Return per-feature mean/std for numeric comparison."""
+    stats: Dict[str, Dict[str, float]] = {}
+    try:
+        df = pd.read_csv(DATA_PATH)
+        # encode yes/no to numeric for the two binary plans
+        tmp = df.copy()
+        for col in ["International plan", "Voice mail plan"]:
+            if col in tmp.columns:
+                tmp[col] = tmp[col].astype(str).str.lower().isin(["yes", "true", "1"]).astype(float)
+        for col in FEATURE_NAMES:
+            if col in tmp.columns:
+                s = pd.to_numeric(tmp[col], errors="coerce")
+                stats[col] = {"mean": float(s.mean()), "std": float(s.std(ddof=0) or 0.0)}
+    except Exception:
+        pass
+    return stats
+
+def _zscore(value: float, mean: float, std: float) -> float:
+    if std and std > 0:
+        return (value - mean) / std
+    return 0.0
+
+def generate_customer_analysis(record: Dict[str, Any], churn_probability: float, predicted_label: Any = None) -> Dict[str, Any]:
+    """
+    Build:
+    - summary: short text
+    - insights: up to 5 feature-driven bullets
+    - recommendations: up to 5 action bullets
+    Uses dataset correlations to justify cause-effect.
+    """
+    corr_map = _compute_churn_correlations()
+    stats = _feature_stats()
+
+    # Normalize key binary fields for reasoning
+    def yn_to_float(v: Any) -> float:
+        s = str(v).strip().lower()
+        if s in ("yes", "y", "true", "1"): return 1.0
+        if s in ("no", "n", "false", "0"): return 0.0
+        try:
+            return float(v)
+        except Exception:
+            return np.nan
+
+    # Build comparable numeric view of the record
+    numeric_view: Dict[str, float] = {}
+    for name in FEATURE_NAMES:
+        v = record.get(name)
+        if name in ("International plan", "Voice mail plan"):
+            numeric_view[name] = yn_to_float(v)
+        elif name == "State":
+            continue
+        else:
+            try:
+                numeric_view[name] = float(v)
+            except Exception:
+                numeric_view[name] = np.nan
+
+    # Rank features by contribution proxy: |corr| * standardized value sign-aligned
+    scored: List[Dict[str, Any]] = []
+    for feat, val in numeric_view.items():
+        if feat not in corr_map or np.isnan(val):
+            continue
+        corr = corr_map[feat]
+        feat_stats = stats.get(feat, {"mean": 0.0, "std": 0.0})
+        z = _zscore(val, feat_stats.get("mean", 0.0), feat_stats.get("std", 0.0))
+        direction = np.sign(corr) * np.sign(z)  # +1 if value moves risk-aligned with corr
+        score = abs(corr) * abs(z) * (1 if direction >= 0 else 0.5)
+        scored.append({"feature": feat, "value": val, "corr": corr, "z": z, "score": score})
+
+    # Sort by score descending and take top explanations
+    top = sorted(scored, key=lambda d: d["score"], reverse=True)[:8]
+
+    # Build human-readable insights referencing correlation (simple daily language)
+    insights: List[str] = []
+    for t in top:
+        feat = t["feature"]
+        corr = t["corr"]
+        z = t["z"]
+        if abs(t["score"]) < 0.05:
+            continue
+        magnitude = "on the higher side" if z > 0.5 else ("on the lower side" if z < -0.5 else "around average")
+        effect = "usually makes people think of leaving" if corr > 0 else "usually keeps people comfortable to stay"
+        # Keep a short cause-effect note with correlation number in simple words
+        insights.append(f"{feat} is {magnitude}. This {effect} (corr {corr:+.2f}).")
+        if len(insights) >= 5:
+            break
+
+    # Use predicted label to decide messaging; fall back to probability threshold if label missing
+    high = None
+    try:
+        if predicted_label is not None:
+            high = int(predicted_label) == 1
+    except Exception:
+        high = None
+    if high is None:
+        high = churn_probability is not None and churn_probability > 0.5
+    # Summary
+    prob_txt = f"{churn_probability:.2f}" if churn_probability is not None else "N/A"
+    if high:
+        summary = (
+            "Customer looks at risk of leaving. Let’s act quickly with simple, helpful offers."
+        )
+    else:
+        summary = (
+            "Customer looks comfortable—not likely to leave. Let’s add a few thoughtful benefits to keep them happy."
+        )
+
+    # Recommendations based on dominant drivers
+    recommendations: List[str] = []
+    # Map feature keywords to actions
+    def add(rec: str):
+        if len(recommendations) < 5:
+            recommendations.append(rec)
+
+    # Heuristics for key features in this dataset
+    feat_index = {d["feature"]: d for d in top}
+    cust_calls = feat_index.get("Customer service calls")
+    if cust_calls and cust_calls["z"] > 0.5:
+        if high:
+            add("Arrange a quick call-back from a senior agent; solve the issue end‑to‑end.")
+            add("Give a small bill credit as a goodwill gesture after fixing the problem.")
+        else:
+            add("Do a friendly follow‑up call/WhatsApp to confirm everything is okay now.")
+
+    day_minutes = feat_index.get("Total day minutes")
+    if day_minutes and day_minutes["z"] > 0.7:
+        if high:
+            add("Offer a plan with more daytime benefits or rollover so the bill feels lighter.")
+        else:
+            add("Suggest a value plan that fits daytime usage; add a small loyalty discount.")
+
+    intl_plan = feat_index.get("International plan")
+    if intl_plan and intl_plan["value"] == 1.0:
+        if high:
+            add("Share a limited‑time cheaper international pack or bundle to reduce worry about costs.")
+        else:
+            add("Give a small bonus on international calls as a thank‑you for staying.")
+
+    vmail = feat_index.get("Voice mail plan")
+    if vmail and vmail["value"] == 0.0 and not high:
+        add("Offer voicemail/free caller‑tunes combo at a friendly loyalty price.")
+
+    eve_or_night_heavy = any(
+        (feat_index.get(f) and feat_index[f]["z"] > 0.7)
+        for f in ["Total eve minutes", "Total night minutes"]
+    )
+    if eve_or_night_heavy:
+        if high:
+            add("Give an off‑peak pack at a special price for 3 months to build trust.")
+        else:
+            add("Invite the customer to an off‑peak rewards plan with small monthly perks.")
+
+    # Fallback generic recs to reach 3-5 items
+    if len(recommendations) < 3:
+        if high:
+            add("Provide a simple savings offer: 5–10% bill relief for 2–3 months.")
+            add("Promise hassle‑free service: one WhatsApp point of contact and quick callbacks.")
+        else:
+            add("Say thank you: add small monthly cashback/points for continued usage.")
+            add("Festival‑time surprise: extra data or OTT pack for the family for a month.")
+
+    # Ensure max 5
+    recommendations = recommendations[:5]
+
+    return {
+        "summary": summary,
+        "insights": insights,
+        "recommendations": recommendations,
+    }
 
 # Build a stable mapping for State if needed (based on dataset)
 STATE_TO_CODE: Dict[str, int] = {}
@@ -166,8 +361,14 @@ def _build_feature_vectors_numeric(record: Dict[str, Any]) -> Dict[str, np.ndarr
     for name in FEATURE_NAMES:
         v = record.get(name)
         if name == "State":
-            # encode categorical state as ordinal code if mapping available
-            code = float(STATE_TO_CODE.get(str(v), -1)) if v is not None else -1.0
+            # Use training-time label encoding for State when available; fall back to dataset mapping
+            if bundle_mode and "State" in label_encoders_bundle:
+                try:
+                    code = float(v) if v is not None and str(v) != "" else -1.0
+                except Exception:
+                    code = -1.0
+            else:
+                code = float(STATE_TO_CODE.get(str(v), -1)) if v is not None else -1.0
             vals_with_state.append(code)
             # skip adding to vals_no_state
             continue
@@ -257,9 +458,20 @@ def predict_from_record(record: Dict[str, Any]) -> Dict[str, Any]:
         except Exception:
             proba = None
 
+    # Apply configurable decision threshold if probability available (default 0.30)
+    pred_value = (y_pred[0].item() if hasattr(y_pred[0], "item") else y_pred[0])
+    threshold_env = os.getenv("CHURN_DECISION_THRESHOLD")
+    try:
+        threshold = float(threshold_env) if threshold_env is not None else 0.30
+    except Exception:
+        threshold = 0.30
+    if proba is not None:
+        pred_value = 1 if proba >= threshold else 0
+
     return {
-        "prediction": (y_pred[0].item() if hasattr(y_pred[0], "item") else y_pred[0]),
+        "prediction": pred_value,
         "probability": proba,
+        "threshold": threshold,
     }
 
 
@@ -305,15 +517,21 @@ def index():
     eda_ctx = _prepare_eda_context()
     result = None
     inputs = None
+    analysis = None
     if request.method == "POST":
         form_data: Dict[str, Any] = {key: request.form.get(key) for key in FEATURE_NAMES}
         inputs = form_data
         result = predict_from_record(form_data)
+        try:
+            analysis = generate_customer_analysis(form_data, result.get("probability"), result.get("prediction"))
+        except Exception:
+            analysis = None
     return render_template(
         "index.html",
         feature_names=FEATURE_NAMES,
         result=result,
         inputs=inputs,
+        analysis=analysis,
         kpis=eda_ctx["kpis"],
         metrics=eda_ctx["metrics"],
     )
@@ -453,11 +671,14 @@ def predict_api():
         if isinstance(payload, list):
             results: List[Dict[str, Any]] = []
             for row in payload:
-                results.append(predict_from_record(row))
+                pred = predict_from_record(row)
+                analysis = generate_customer_analysis(row, pred.get("probability"), pred.get("prediction"))
+                results.append({**pred, **{"analysis": analysis}})
             return jsonify({"results": results})
         elif isinstance(payload, dict):
             result = predict_from_record(payload)
-            return jsonify(result)
+            analysis = generate_customer_analysis(payload, result.get("probability"), result.get("prediction"))
+            return jsonify({**result, **{"analysis": analysis}})
         else:
             return jsonify({"error": "Invalid JSON payload"}), 400
     except Exception as exc:
